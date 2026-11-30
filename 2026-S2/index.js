@@ -104,18 +104,31 @@
       '<p class="hidden" id="foot-feedback"><a href="feedback.html">填寫回饋問卷</a></p></div>';
   }
 
+  /* ---------- 上午／下午場 ---------- */
+  const HALVES = [{ key: 'am', code: '上午', label: '上午場' }, { key: 'pm', code: '下午', label: '下午場' }];
+  /** 取字串中第一個時間，回傳當日分鐘數；沒有時間回 null */
+  const minutes = text => { const m = String(text || '').match(/(\d{1,2})[:：](\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const halfOf = text => { const t = minutes(text); return t === null ? '' : (t < 720 ? 'am' : 'pm'); };
+  const shiftTime = (text, diff) => String(text || '').replace(/(\d{1,2})[:：](\d{2})/g, (_, h, m) => {
+    const t = (Number(h) * 60 + Number(m) + diff + 1440) % 1440;
+    return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+  });
+
   function renderCores(sessions) {
     $('cores').innerHTML = sessions.map(s => {
       const used = s.capacity ? (s.capacity - s.remaining) / s.capacity : 0;
       let seats = '';
       if (s.state === 'open') seats = '剩餘 <b>' + s.remaining + '</b> 席';
       else if (s.state === 'waitlist') seats = '候補剩 <b>' + s.waitRemaining + '</b> 位';
+      const half = halfOf(s.time);
       return '<article class="core" data-state="' + esc(s.state) + '">' +
-        '<div><div class="city">' + esc(s.name.replace(/場$/, '')) + '</div>' +
-        '<div class="when">' + esc(s.dateText.replace(/^\d+年/, '')) + (s.time ? '<br>' + esc(s.time) : '') + '</div>' +
-        '<div class="where">' + esc(s.venue) + '</div>' +
-        (seats ? '<div class="seats">' + seats + '</div>' : '') +
+        '<div class="info"><div class="head"><h3 class="city">' + esc(s.name) + '</h3>' +
         '<span class="state">' + STATE_LABEL[s.state] + '</span></div>' +
+        '<div class="date">' + esc(s.dateText.replace(/^\d+年/, '')) + '</div>' +
+        (s.time ? '<div class="when">' + (half ? '<span class="half ' + half + '">' + (half === 'am' ? '上午' : '下午') + '</span>' : '') +
+          '<span>' + esc(s.time) + '</span></div>' : '') +
+        '<div class="where">' + esc(s.venue) + '</div>' +
+        (seats ? '<div class="seats">' + seats + '</div>' : '') + '</div>' +
         '<div class="tube" role="img" aria-label="已報名 ' + (s.capacity - s.remaining) + ' 人，名額 ' + s.capacity + ' 人">' +
         '<div class="fill" data-h="' + Math.min(100, Math.round(used * 100)) + '"></div></div></article>';
     }).join('');
@@ -124,20 +137,48 @@
     }));
   }
 
+  /** 議程只分上午／下午，不依場次切換。來源優先順序：
+   *  1.「議程」工作表中場次代碼填「上午」「下午」的列
+   *  2. 填一般場次代碼的列：依第一個時間判斷上午或下午，各取第一組
+   *  3. 只有其中一個時段有資料時：沿用相同內容，時間依兩時段場次開始時間的差距平移 */
+  function halfAgendas(sessions, agenda) {
+    const out = {};
+    HALVES.forEach(h => { if ((agenda[h.code] || []).length) out[h.key] = agenda[h.code]; });
+    sessions.map(s => s.code).concat(Object.keys(agenda)).forEach(code => {
+      if (HALVES.some(h => h.code === code)) return;
+      const rows = agenda[code] || [];
+      const first = rows.find(a => minutes(a.time) !== null);
+      const key = first ? halfOf(first.time) : '';
+      if (key && !out[key]) out[key] = rows;
+    });
+    const starts = key => sessions.filter(s => halfOf(s.time) === key).map(s => minutes(s.time));
+    const am = starts('am'), pm = starts('pm');
+    if (am.length && pm.length) {
+      const diff = Math.min(...pm) - Math.min(...am);
+      const copy = (rows, d) => rows.map(a => Object.assign({}, a, { time: shiftTime(a.time, d) }));
+      if (out.am && !out.pm) out.pm = copy(out.am, diff);
+      else if (out.pm && !out.am) out.am = copy(out.pm, -diff);
+    }
+    return out;
+  }
+
   function renderAgenda(sessions, agenda) {
-    const withAgenda = sessions.filter(s => (agenda[s.code] || []).length);
-    if (!withAgenda.length) { $('agenda').classList.add('hidden'); return; }
-    $('agenda-tabs').innerHTML = withAgenda.map((s, i) =>
-      '<button type="button" role="tab" aria-selected="' + (i === 0) + '" data-code="' + esc(s.code) + '">' +
-      esc(s.name) + '　' + esc(s.dateText) + '</button>').join('');
-    const show = code => {
-      document.querySelectorAll('#agenda-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.code === code)));
-      $('agenda-list').innerHTML = (agenda[code] || []).map(a =>
-        '<li class="' + (a.time ? '' : 'notime') + '">' + (a.time ? '<span class="t">' + esc(a.time) + '</span>' : '') +
-        '<div>' + esc(a.topic) + (a.speaker ? '<div class="s">' + esc(a.speaker) + '</div>' : '') + '</div></li>').join('');
-    };
-    $('agenda-tabs').onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.code); };
-    show(withAgenda[0].code);
+    const byHalf = halfAgendas(sessions, agenda);
+    const anyTimed = sessions.some(s => halfOf(s.time));
+    // 只顯示本次活動實際有場次的時段
+    const shown = HALVES.filter(h => byHalf[h.key] && (!anyTimed || sessions.some(s => halfOf(s.time) === h.key)));
+    if (!shown.length) { $('agenda').classList.add('hidden'); return; }
+    $('agenda').classList.remove('hidden');
+    $('agenda-halves').innerHTML = shown.map(h => {
+      // 該時段所有場次時間一致時，標題一併顯示時間
+      const times = Array.from(new Set(sessions.filter(s => halfOf(s.time) === h.key).map(s => s.time)));
+      return '<div class="half-agenda"><h3><span class="half ' + h.key + '">' + h.label + '</span>' +
+        (times.length === 1 ? '<span class="range">' + esc(times[0]) + '</span>' : '') + '</h3>' +
+        '<ol class="agenda">' + byHalf[h.key].map(a =>
+          '<li class="' + (a.time ? '' : 'notime') + '">' + (a.time ? '<span class="t">' + esc(a.time) + '</span>' : '') +
+          '<div>' + esc(a.topic) + (a.speaker ? '<div class="s">' + esc(a.speaker) + '</div>' : '') + '</div></li>').join('') +
+        '</ol></div>';
+    }).join('');
   }
 
   function renderSpeakers(list) {
