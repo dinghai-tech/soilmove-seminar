@@ -45,6 +45,20 @@
       <div class="ck-count" id="count" aria-live="polite"></div>
     </div>
 
+    <div class="ck-tools">
+      <button type="button" class="btn small" id="kiosk-on">進入自助報到模式</button>
+      <button type="button" class="linkbtn" id="sound-btn" aria-pressed="true">提示音：開</button>
+      <button type="button" class="linkbtn" id="sound-test">試聽</button>
+    </div>
+
+    <div class="ck-kiosk-head">
+      <h1>請出示報到 QR Code</h1>
+      <p id="kiosk-session"></p>
+      <p class="muted hidden" id="sound-hint">請點一下畫面以開啟提示音</p>
+    </div>
+
+    <div id="pending" class="ck-pending hidden"></div>
+
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tab-scan" aria-selected="true">掃描 QR Code</button>
       <button type="button" role="tab" id="tab-find" aria-selected="false">搜尋姓名／單位／序號</button>
@@ -63,7 +77,8 @@
           </div>
         </div>
       </div>
-      <p class="hint">手機請允許相機權限。掃到後會自動報到並顯示結果；同一張 QR Code 4 秒內不重複處理。</p>
+      <p class="ck-cam-tools"><button type="button" class="linkbtn" id="flip-cam">切換前／後鏡頭</button></p>
+      <p class="hint">手機請允許相機權限。掃到後會自動報到並顯示結果；同一張 QR Code 需移開鏡頭約 2 秒後才會再次處理。</p>
       <canvas id="canvas" hidden></canvas>
     </div>
 
@@ -78,8 +93,35 @@
       <p class="hint" id="find-hint">留空搜尋會列出本場次全部報名者（最多 50 筆）。</p>
       <ul class="ck-list" id="list"></ul>
     </div>
+    <p class="ck-kiosk-foot"><button type="button" class="linkbtn" id="kiosk-off">工作人員</button></p>
   </section>
 </main>
+
+<!-- 全畫面結果 -->
+<div id="big" class="ck-big hidden" role="alertdialog" aria-modal="true" aria-labelledby="big-title">
+  <div class="inner">
+    <div class="icon" id="big-icon" aria-hidden="true"></div>
+    <h2 id="big-title"></h2>
+    <div id="big-body"></div>
+    <div class="actions" id="big-actions"></div>
+  </div>
+</div>
+
+<!-- 離開自助模式 -->
+<div id="unlock" class="ck-unlock hidden" role="dialog" aria-modal="true" aria-labelledby="unlock-title">
+  <form id="unlock-form" novalidate>
+    <h2 id="unlock-title">工作人員解鎖</h2>
+    <div class="field">
+      <label class="lbl" for="unlock-pass">報到通行碼</label>
+      <input type="password" id="unlock-pass" autocomplete="new-password" maxlength="100">
+    </div>
+    <div id="unlock-msg" class="msg hidden" role="alert"></div>
+    <div class="actions">
+      <button type="submit" class="btn">離開自助模式</button>
+      <button type="button" class="btn ghost" id="unlock-cancel">返回報到畫面</button>
+    </div>
+  </form>
+</div>
 
 <script src="config.js"></script>
 <script src="common.js"></script>
