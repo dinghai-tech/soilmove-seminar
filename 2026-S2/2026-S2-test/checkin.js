@@ -360,7 +360,7 @@
   // 移開超過 ABSENT_MS（從結果畫面關閉起算）後再掃，視為新的一次。
   const ABSENT_MS = 1500;
   let stream = null, raf = 0, busy = false, last = '', lastSeen = 0, starting = false, facing = 'environment';
-  let detector = null, detecting = false, lastTry = 0;
+  let detector = null, detecting = false, lastTry = 0, scanN = 0;
   const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
 
   // 優先使用瀏覽器內建的 BarcodeDetector（原生、速度快）；不支援時退回 jsQR
@@ -387,9 +387,9 @@
     }
     starting = true;
     try {
-      // 要求 1280x720：預設解析度常只有 640x480，手機螢幕上的 QR 太小、辨識慢
+      // 要求 1920x1080：預設解析度常只有 640x480，手機螢幕上的 QR 太小、辨識慢
       const s = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false
       });
       if (stream) stopCam();
@@ -436,10 +436,20 @@
         return codes && codes.length ? codes[0].rawValue : '';
       } catch (e) { detector = null; /* 失敗就改用 jsQR */ }
     }
-    const w = Math.min(800, video.videoWidth), h = Math.round(video.videoHeight * (w / video.videoWidth));
-    if (!w || !h) return '';
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return '';
+    // 多數時候只解「畫面中央」並保持原始解析度（QR 在鏡頭裡通常很小，整張縮小後反而解不出來）；
+    // 每 4 次改解整張畫面（縮到 800 寬），讓偏離中央的 QR 也掃得到
+    let sx = 0, sy = 0, sw = vw, sh = vh, w, h;
+    if (++scanN % 4 !== 0) {
+      sh = Math.round(vh * 0.8); sw = Math.min(vw, sh);
+      sx = Math.round((vw - sw) / 2); sy = Math.round((vh - sh) / 2);
+      w = sw; h = sh;
+    } else {
+      w = Math.min(800, vw); h = Math.round(vh * (w / vw));
+    }
     canvas.width = w; canvas.height = h;
-    ctx.drawImage(video, 0, 0, w, h);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
     const code = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
     return code && code.data ? code.data : '';
   }
