@@ -35,7 +35,7 @@
       const saved = store.get('ck-session');
       const today = r.sessions.find(s => s.date === r.today);
       $('session').innerHTML = r.sessions.map(s =>
-        '<option value="' + esc(s.code) + '">' + esc(s.name + '　' + s.dateText) + '</option>').join('');
+        '<option value="' + esc(s.code) + '">' + esc(s.name + ' ' + s.dateText) + '</option>').join('');
       session = (r.sessions.find(s => s.code === saved) || today || r.sessions[0] || {}).code || '';
       $('session').value = session;
       $('login').classList.add('hidden');
@@ -181,7 +181,7 @@
     if (!bigOpen) return;
     bigOpen = false;
     $('big').className = 'ck-big hidden';
-    lastAt = Date.now(); // 同一張 QR Code 還在鏡頭前時，不立刻重掃
+    lastSeen = Date.now(); // 同一張 QR Code 還在鏡頭前時，不立刻重掃（從結果關閉起重新計算「移開」時間）
   }
   $('big').addEventListener('click', async e => {
     const f = e.target.closest('[data-force]');
@@ -236,7 +236,10 @@
   document.addEventListener('pointerdown', unlockAudio);
 
   /* ---------- 自助報到模式 ---------- */
-  let pending = [], selfDone = new Set(), facingBefore = 'environment';
+  let pending = [], selfDone = loadSelfDone(), facingBefore = 'environment';
+  // 自助模式已報到名單改存 sessionStorage：重新整理頁面後，再掃同一張仍會顯示「您已完成報到」
+  function loadSelfDone() { try { return new Set(JSON.parse(store.get('ck-selfdone')) || []); } catch (e) { return new Set(); } }
+  function saveSelfDone() { store.set('ck-selfdone', JSON.stringify(Array.from(selfDone))); }
   function showKiosk(r) {
     if (!r.ok) {
       signal('bad');
@@ -247,6 +250,7 @@
     if (r.result === 'ok' || r.result === 'forced' || (r.result === 'already' && selfDone.has(p.serial))) {
       const again = r.result === 'already';
       selfDone.add(p.serial);
+      saveSelfDone();
       signal('ok');
       return showBig({ kind: 'ok', title: again ? '您已完成報到' : '報到成功', body: personHtml(p) + '<p class="note">請入場</p>', ms: 2500 });
     }
@@ -265,7 +269,7 @@
     try { pending = JSON.parse(store.get('ck-pending')) || []; } catch (e) { pending = []; }
     renderPending();
   }
-  function clearPending() { pending = []; selfDone = new Set(); store.del('ck-pending'); renderPending(); }
+  function clearPending() { pending = []; selfDone = new Set(); store.del('ck-pending'); store.del('ck-selfdone'); renderPending(); }
   function renderPending() {
     $('pending').classList.toggle('hidden', !pending.length);
     $('pending').innerHTML = pending.length ? '<h2>自助模式待處理（' + pending.length + '）</h2><ul class="ck-list">' + pending.map((x, i) =>
@@ -317,7 +321,7 @@
     $('unlock').classList.remove('hidden');
     $('unlock-pass').focus();
   };
-  $('unlock-cancel').onclick = () => { $('unlock').classList.add('hidden'); lastAt = Date.now(); };
+  $('unlock-cancel').onclick = () => { $('unlock').classList.add('hidden'); lastSeen = Date.now(); };
   $('unlock-form').addEventListener('submit', e => {
     e.preventDefault();
     if (Date.now() < lockedUntil) return App.msg($('unlock-msg'), '輸入錯誤次數過多，請稍候 30 秒。');
@@ -339,6 +343,7 @@
       const r = await safe(() => api({ action: 'checkinUndo', serial: u.dataset.undo }));
       if (r.ok) {
         showCount(r.stats);
+        selfDone.delete(u.dataset.undo); saveSelfDone();
         $('result').innerHTML = '<div class="ck-result warn"><h2>已取消報到</h2><p style="margin:0">' + esc(r.person.name) + '（' + esc(r.person.serial) + '）的報到紀錄已清除。</p></div>';
         if (currentVia() === 'find') runFind(true);
       } else showResult(r);
@@ -351,8 +356,17 @@
   function buzz(pattern) { try { const ua = navigator.userActivation; if (navigator.vibrate && (!ua || ua.hasBeenActive)) navigator.vibrate(pattern); } catch (e) { /* ignore */ } }
 
   /* ---------- 相機掃描 ---------- */
-  let stream = null, raf = 0, busy = false, last = '', lastAt = 0, starting = false, facing = 'environment';
+  // 重複掃描判斷：以「QR 是否離開鏡頭」為準。同一張持續在鏡頭前不重複處理；
+  // 移開超過 ABSENT_MS（從結果畫面關閉起算）後再掃，視為新的一次。
+  const ABSENT_MS = 1500;
+  let stream = null, raf = 0, busy = false, last = '', lastSeen = 0, starting = false, facing = 'environment';
+  let detector = null, detecting = false, lastTry = 0;
   const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+  // 優先使用瀏覽器內建的 BarcodeDetector（原生、速度快）；不支援時退回 jsQR
+  try {
+    if ('BarcodeDetector' in window) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+  } catch (e) { detector = null; }
 
   $('start-cam').onclick = () => { unlockAudio(); last = ''; startCam(); }; // 手動開啟相機時，同一張可重新掃描
   $('flip-cam').onclick = () => setFacing(facing === 'user' ? 'environment' : 'user');
@@ -373,9 +387,21 @@
     }
     starting = true;
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing } }, audio: false });
+      // 要求 1280x720：預設解析度常只有 640x480，手機螢幕上的 QR 太小、辨識慢
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
       if (stream) stopCam();
       stream = s;
+      // 盡量啟用連續自動對焦（不支援的裝置會忽略）
+      try {
+        const track = s.getVideoTracks()[0];
+        const caps = track.getCapabilities ? track.getCapabilities() : {};
+        if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) {
+          await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        }
+      } catch (e) { /* 對焦設定失敗不影響掃描 */ }
     } catch (err) {
       camError('相機未啟用', '請在瀏覽器允許相機權限後再試一次，或改用搜尋報到。');
       return;
@@ -402,31 +428,50 @@
     else if (kiosk) startCam();
   });
 
-  function tick() {
+  /** 解出目前影像中的 QR 文字；沒有則回傳空字串 */
+  async function decodeFrame() {
+    if (detector) {
+      try {
+        const codes = await detector.detect(video);
+        return codes && codes.length ? codes[0].rawValue : '';
+      } catch (e) { detector = null; /* 失敗就改用 jsQR */ }
+    }
+    const w = Math.min(800, video.videoWidth), h = Math.round(video.videoHeight * (w / video.videoWidth));
+    if (!w || !h) return '';
+    canvas.width = w; canvas.height = h;
+    ctx.drawImage(video, 0, 0, w, h);
+    const code = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+    return code && code.data ? code.data : '';
+  }
+  async function tick() {
     if (!stream) return;
-    if (video.readyState >= 2 && !busy && !bigOpen && $('unlock').classList.contains('hidden')) {
-      const w = Math.min(640, video.videoWidth), h = Math.round(video.videoHeight * (w / video.videoWidth));
-      if (w && h) {
-        canvas.width = w; canvas.height = h;
-        ctx.drawImage(video, 0, 0, w, h);
-        const code = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
-        if (code && code.data) {
-          const fresh = code.data !== last || Date.now() - lastAt > 4000;
-          last = code.data; lastAt = Date.now(); // 持續停在鏡頭前的同一張不重複處理
-          if (fresh) handleScan(code.data);
-        }
+    const now = Date.now();
+    // jsQR 較吃效能，限制約每 60ms 解一次；BarcodeDetector 每幀都可解
+    if (video.readyState >= 2 && !busy && !detecting && !bigOpen && $('unlock').classList.contains('hidden') &&
+        (detector || now - lastTry >= 60)) {
+      detecting = true; lastTry = now;
+      let text = '';
+      try { text = await decodeFrame(); } catch (e) { text = ''; }
+      detecting = false;
+      if (!stream) return; // 解碼期間相機已關閉
+      if (text) {
+        const t = Date.now();
+        const fresh = text !== last || t - lastSeen > ABSENT_MS;
+        last = text; lastSeen = t; // 持續停在鏡頭前的同一張不重複處理
+        if (fresh) handleScan(text);
       }
     }
     raf = requestAnimationFrame(tick);
   }
   async function handleScan(text) {
     busy = true;
+    buzz(30); // 一掃到就有回饋，不用等後端回應
     $('result').innerHTML = '<div class="ck-result"><h2>查詢中…</h2></div>';
     $('kiosk-session').classList.add('busy');
     const r = await safe(() => api({ action: 'checkin', qr: text }));
     $('kiosk-session').classList.remove('busy');
     if (pass || !r.ok) showResult(r, 'scan');
-    lastAt = Date.now();
+    lastSeen = Date.now();
     busy = false; // 全畫面結果開啟期間不會掃描
   }
 
