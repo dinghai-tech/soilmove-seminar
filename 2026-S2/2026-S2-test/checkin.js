@@ -247,12 +247,20 @@
     }
     showCount(r.stats);
     const p = r.person;
-    if (r.result === 'ok' || r.result === 'forced' || (r.result === 'already' && selfDone.has(p.serial))) {
-      const again = r.result === 'already';
+    if (r.result === 'already' && selfDone.has(p.serial)) {
+      // 本次自助模式內已報到過、又掃一次：顯示黃色警示（不列入待處理）
+      signal('bad');
+      return showBig({
+        kind: 'warn', title: '您已經報到過',
+        body: personHtml(p) + '<p class="note">報到時間 ' + esc(p.checkedInDate || '') + ' ' + esc(p.checkedInAt || '') + '</p>',
+        ms: 2500
+      });
+    }
+    if (r.result === 'ok' || r.result === 'forced') {
       selfDone.add(p.serial);
       saveSelfDone();
       signal('ok');
-      return showBig({ kind: 'ok', title: again ? '您已完成報到' : '報到成功', body: personHtml(p) + '<p class="note">請入場</p>', ms: 2500 });
+      return showBig({ kind: 'ok', title: '報到成功', body: personHtml(p) + '<p class="note">請入場</p>', ms: 2500 });
     }
     const t = TITLES[r.result] || ['warn', r.result];
     addPending(r, t[1]);
