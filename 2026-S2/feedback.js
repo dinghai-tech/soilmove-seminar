@@ -1,17 +1,23 @@
 /* 回饋問卷頁：題目由後端提供（與 Google 表單相同）。
-   僅限報名學員：邀請信連結帶 ?k=；從網站進入時先以 Email＋電話驗證取得 k。每人限填一次。 */
+   現場提供 QR Code（feedback.html?s=場次代碼&v=qr），掃描後直接填寫；不需要報名身分或權杖，連到本頁的人都可填寫。
+   只在各場次活動當天開放。沒有帶場次代碼時，由填寫者從「今天開放的場次」中選擇。 */
 (function () {
   const $ = id => document.getElementById(id);
   const { esc } = App;
-  const key = new URLSearchParams(location.search).get('k') || '';
-  const preset = (new URLSearchParams(location.search).get('s') || '').toUpperCase();
-  const via = new URLSearchParams(location.search).get('v') === 'web' ? 'web' : '';
-  let form = null;
+  const params = new URLSearchParams(location.search);
+  let code = (params.get('s') || '').toUpperCase();
+  const via = params.get('v') === 'qr' ? 'qr' : 'web';
+  let form = null, session = null;
+
+  // 同一台裝置的重複填寫提醒（無身分驗證，僅作提示；無法使用 localStorage 時略過）
+  const doneKey = c => 'fb-done:' + c;
+  const wasDone = c => { try { return !!localStorage.getItem(doneKey(c)); } catch (e) { return false; } };
+  const markDone = c => { try { localStorage.setItem(doneKey(c), '1'); } catch (e) { /* ignore */ } };
 
   async function load() {
     if (!App.hasApi) { $('setup-note').classList.remove('hidden'); return; }
     try {
-      form = await App.get(key ? { action: 'feedbackForm', k: key } : { action: 'feedbackForm' });
+      form = await App.get({ action: 'feedbackForm' });
       if (!form.ok) throw new Error(form.error);
     } catch (e) {
       return App.msg($('load-msg'), (e.message || '問卷載入失敗') + '，請重新整理頁面。');
@@ -20,19 +26,31 @@
     document.title = form.title;
     $('fb-intro').textContent = form.intro;
 
-    if (form.submitted) return done('您已填寫過這份回饋問卷，感謝您的協助！');
-    const fixed = form.fixedSession && form.sessions.find(s => s.code === form.fixedSession);
     const open = form.sessions.filter(s => s.open);
-    if (fixed && !fixed.open) return App.msg($('load-msg'), fixed.name + '的回饋問卷只在活動當天（' + fixed.dateText + '）開放填寫，目前無法填寫。', 'warn');
-    if (!fixed) {
+    if (code) {
+      session = form.sessions.find(s => s.code === code);
+      if (!session) {
+        App.msg($('load-msg'), '找不到這個場次，請重新掃描現場的 QR Code，或從下方選擇場次。', 'warn');
+        code = '';
+      } else if (!session.open) {
+        return App.msg($('load-msg'), session.name + '的回饋問卷只在活動當天（' + session.dateText + '）開放填寫，目前無法填寫。', 'warn');
+      }
+    }
+    if (!code) {
       if (!open.length) return App.msg($('load-msg'), '目前沒有開放填寫回饋問卷的場次。回饋問卷只在各場次活動當天開放填寫。', 'warn');
-      // 沒有有效的問卷代碼：先驗證報名身分，不顯示題目
-      if (form.keyError) App.msg($('load-msg'), form.keyError, 'warn');
-      $('fb-verify').classList.remove('hidden');
+      $('fb-session').innerHTML = (open.length > 1 ? '<option value="">請選擇場次</option>' : '') +
+        open.map(s => '<option value="' + esc(s.code) + '">' + esc(s.name) + '　' + esc(s.dateText) + '</option>').join('');
+      $('fb-pick').classList.remove('hidden');
       return;
     }
+    if (wasDone(code)) return done('這台裝置已填寫過' + session.name + '的回饋問卷，感謝您的協助！');
+    showForm();
+  }
 
-    $('fb-fixed').innerHTML = '場次：<b>' + esc(fixed.name) + '</b>　' + esc(fixed.dateText);
+  function showForm() {
+    $('fb-pick').classList.add('hidden');
+    $('load-msg').classList.add('hidden');
+    $('fb-fixed').innerHTML = '場次：<b>' + esc(session.name) + '</b>　' + esc(session.dateText);
     $('fb-fixed').classList.remove('hidden');
 
     $('fb-questions').innerHTML = form.questions.map((q, i) => {
@@ -48,6 +66,15 @@
     }).join('');
     $('fb-form').classList.remove('hidden');
   }
+
+  $('fb-pick-btn').addEventListener('click', () => {
+    const c = $('fb-session').value;
+    if (!c) return App.msg($('load-msg'), '請選擇您參加的場次。', 'warn');
+    code = c;
+    session = form.sessions.find(s => s.code === c);
+    if (wasDone(code)) return done('這台裝置已填寫過' + session.name + '的回饋問卷，感謝您的協助！');
+    showForm();
+  });
 
   const val = name => { const el = document.querySelector('[name="' + name + '"]:checked'); return el ? el.value : ''; };
 
@@ -71,11 +98,9 @@
     const btn = $('fb-btn');
     btn.disabled = true; btn.textContent = '送出中…';
     try {
-      const r = await App.post({ action: 'feedback', k: key, via, answers, website: $('website').value });
-      if (!r.ok) {
-        if (r.code === 'FB_DONE') return done(r.error);
-        return App.msg(box, r.error);
-      }
+      const r = await App.post({ action: 'feedback', session: code, via, answers, website: $('website').value });
+      if (!r.ok) return App.msg(box, r.error);
+      markDone(code);
       done('已收到您對' + r.sessionName + '的回饋，感謝您撥冗填寫！您的意見將作為往後辦理講習會的參考。');
     } catch (err) {
       App.msg(box, err.message);
@@ -84,28 +109,9 @@
     }
   });
 
-  // 從網站進入：Email＋電話驗證通過後，帶問卷代碼重新載入（之後與邀請信流程相同）
-  $('fb-verify').addEventListener('submit', async e => {
-    e.preventDefault();
-    const box = $('v-msg');
-    box.classList.add('hidden');
-    const email = $('v-email').value.trim(), phone = $('v-phone').value.trim();
-    if (!email || !phone) return App.msg(box, '請輸入 Email 與聯絡電話。');
-    const btn = $('v-btn');
-    btn.disabled = true; btn.textContent = '確認中…';
-    try {
-      const r = await App.post({ action: 'feedbackVerify', email, phone, session: preset });
-      if (!r.ok) return App.msg(box, r.error, r.code === 'FB_CLOSED' ? 'warn' : 'err');
-      location.replace('feedback.html?k=' + encodeURIComponent(r.k) + '&v=web');
-    } catch (err) {
-      App.msg(box, err.message);
-    } finally {
-      btn.disabled = false; btn.textContent = '確認身分並填寫問卷';
-    }
-  });
-
   function done(text) {
     $('fb-form').classList.add('hidden');
+    $('fb-pick').classList.add('hidden');
     $('load-msg').classList.add('hidden');
     $('fb-done').innerHTML = '<div class="msg ok">' + esc(text) + '</div><p><a href="index.html">回活動首頁</a></p>';
     $('fb-done').classList.remove('hidden');

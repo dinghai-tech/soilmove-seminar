@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>回饋問卷 QR Code｜講習會線上報名</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2316282c'/><rect x='6' y='9' width='20' height='4' fill='%23c9a24f'/><rect x='6' y='15' width='20' height='4' fill='%23a8742a'/><rect x='6' y='21' width='20' height='4' fill='%236b4a31'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<style>
+  .qr-box { text-align: center; margin: 24px auto 8px; }
+  .qr-box svg { width: min(78vw, 70vh, 520px); height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+  .qr-name { font-size: clamp(1.4rem, 1rem + 1.6vw, 2.2rem); font-weight: 700; margin: 8px 0 0; }
+  .qr-sub { font-size: 1.1rem; color: var(--muted); margin: 4px 0 0; }
+  .qr-url { font-size: .85rem; color: var(--muted); word-break: break-all; margin-top: 12px; }
+  @media print { .top, .no-print { display: none !important; } .page-narrow { padding-top: 0; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="index.html">← 回活動首頁</a>
+  </div>
+</header>
+
+<main class="page-narrow">
+  <h1 id="qr-title" style="font-size:clamp(1.6rem,1.25rem + 1.4vw,2.2rem);margin-bottom:12px">回饋問卷</h1>
+  <div id="setup-note" class="setup-note hidden">網站尚未連接報名系統：請在 config.js 填入 Apps Script 網址。</div>
+  <div id="load-msg" class="msg hidden" role="alert"></div>
+
+  <div class="field no-print">
+    <label class="lbl" for="qr-session">場次</label>
+    <select id="qr-session"></select>
+  </div>
+
+  <div id="qr-out" class="qr-box hidden">
+    <div id="qr-svg"></div>
+    <p class="qr-name" id="qr-name"></p>
+    <p class="qr-sub">請用手機掃描 QR Code，填寫回饋問卷（約 3 分鐘）</p>
+    <p class="qr-url" id="qr-url"></p>
+  </div>
+  <p class="hint no-print">投影或列印本頁，現場學員掃描即可填寫；問卷只在該場次活動當天開放，任何人連到問卷頁都可以填寫。</p>
+</main>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const { esc } = App;
+  let sessions = [];
+
+  function render() {
+    const s = sessions.find(x => x.code === $('qr-session').value);
+    if (!s) { $('qr-out').classList.add('hidden'); return; }
+    const url = new URL('feedback.html?s=' + encodeURIComponent(s.code) + '&v=qr', location.href).href;
+    $('qr-svg').innerHTML = App.qrSvg(url);
+    $('qr-name').textContent = s.name + '　' + s.dateText;
+    $('qr-url').textContent = url;
+    $('qr-out').classList.remove('hidden');
+    history.replaceState(null, '', '?s=' + encodeURIComponent(s.code));
+    if (!s.open) App.msg($('load-msg'), s.name + '的問卷只在活動當天（' + s.dateText + '）開放，今天掃描將無法填寫。', 'warn');
+    else $('load-msg').classList.add('hidden');
+  }
+
+  async function load() {
+    if (!App.hasApi) { $('setup-note').classList.remove('hidden'); return; }
+    try {
+      const f = await App.get({ action: 'feedbackForm' });
+      if (!f.ok) throw new Error(f.error);
+      sessions = f.sessions;
+      $('qr-title').textContent = f.title;
+      document.title = f.title + ' QR Code';
+    } catch (e) {
+      return App.msg($('load-msg'), (e.message || '載入失敗') + '，請重新整理頁面。');
+    }
+    const want = (new URLSearchParams(location.search).get('s') || '').toUpperCase();
+    $('qr-session').innerHTML = sessions.map(s => '<option value="' + esc(s.code) + '">' + esc(s.name) + '　' + esc(s.dateText) + (s.open ? '（今天）' : '') + '</option>').join('');
+    const pick = sessions.find(s => s.code === want) || sessions.find(s => s.open) || sessions[0];
+    if (pick) $('qr-session').value = pick.code;
+    $('qr-session').addEventListener('change', render);
+    render();
+  }
+  load();
+})();
+</script>
+</body>
+</html>
