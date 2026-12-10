@@ -109,6 +109,12 @@
   /** 取字串中第一個時間，回傳當日分鐘數；沒有時間回 null */
   const minutes = text => { const m = String(text || '').match(/(\d{1,2})[:：](\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
   const halfOf = text => { const t = minutes(text); return t === null ? '' : (t < 720 ? 'am' : 'pm'); };
+  /** 場次屬於半天時回傳 am（13:00 前結束）或 pm（12:00 後開始）；全天或時間不完整回 '' */
+  const sessionHalf = text => {
+    const t = String(text || '').match(/\d{1,2}[:：]\d{2}/g) || [];
+    if (t.length < 2) return '';
+    return minutes(t[1]) <= 780 ? 'am' : (minutes(t[0]) >= 720 ? 'pm' : '');
+  };
   const shiftTime = (text, diff) => String(text || '').replace(/(\d{1,2})[:：](\d{2})/g, (_, h, m) => {
     const t = (Number(h) * 60 + Number(m) + diff + 1440) % 1440;
     return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
@@ -117,10 +123,11 @@
   function renderCores(sessions) {
     $('cores').innerHTML = sessions.map(s => {
       const used = s.capacity ? (s.capacity - s.remaining) / s.capacity : 0;
-      let seats = '';
-      if (s.state === 'open') seats = '剩餘 <b>' + s.remaining + '</b> 席';
-      else if (s.state === 'waitlist') seats = '候補剩 <b>' + s.waitRemaining + '</b> 位';
-      const half = halfOf(s.time);
+      // V7：一律顯示預設正取名額，報名中加上剩餘席次、候補中加上候補剩餘
+      let seats = '<span class="cap">正取 <b>' + s.capacity + '</b> 席</span>';
+      if (s.state === 'open') seats += '<span class="left">剩餘 <b>' + s.remaining + '</b> 席</span>';
+      else if (s.state === 'waitlist') seats += '<span class="left">候補剩 <b>' + s.waitRemaining + '</b> 位</span>';
+      const half = sessionHalf(s.time);
       return '<article class="core" data-state="' + esc(s.state) + '">' +
         '<div class="info"><div class="head"><h3 class="city">' + esc(s.name) + '</h3>' +
         '<span class="state">' + STATE_LABEL[s.state] + '</span></div>' +
@@ -128,7 +135,7 @@
         (s.time ? '<div class="when">' + (half ? '<span class="half ' + half + '">' + (half === 'am' ? '上午' : '下午') + '</span>' : '') +
           '<span>' + esc(s.time) + '</span></div>' : '') +
         '<div class="where">' + esc(s.venue) + '</div>' +
-        (seats ? '<div class="seats">' + seats + '</div>' : '') + '</div>' +
+        '<div class="seats">' + seats + '</div>' + '</div>' +
         '<div class="tube" role="img" aria-label="已報名 ' + (s.capacity - s.remaining) + ' 人，名額 ' + s.capacity + ' 人">' +
         '<div class="fill" data-h="' + Math.min(100, Math.round(used * 100)) + '"></div></div></article>';
     }).join('');
@@ -151,7 +158,7 @@
       const key = first ? halfOf(first.time) : '';
       if (key && !out[key]) out[key] = rows;
     });
-    const starts = key => sessions.filter(s => halfOf(s.time) === key).map(s => minutes(s.time));
+    const starts = key => sessions.filter(s => sessionHalf(s.time) === key).map(s => minutes(s.time));
     const am = starts('am'), pm = starts('pm');
     if (am.length && pm.length) {
       const diff = Math.min(...pm) - Math.min(...am);
@@ -162,24 +169,49 @@
     return out;
   }
 
+  /** 全部場次都是半天 → 上午／下午並列；有全天場次或未填時間 → 各場次分頁 */
   function renderAgenda(sessions, agenda) {
+    const halfDay = sessions.length > 0 && sessions.every(s => sessionHalf(s.time));
+    $('agenda-halves').classList.toggle('hidden', !halfDay);
+    $('agenda-tabs').classList.toggle('hidden', halfDay);
+    $('agenda-list').classList.toggle('hidden', halfDay);
+    const shown = halfDay ? renderHalves(sessions, agenda) : renderTabs(sessions, agenda);
+    $('agenda').classList.toggle('hidden', !shown);
+  }
+
+  /** 回傳是否有內容可顯示 */
+  function renderHalves(sessions, agenda) {
     const byHalf = halfAgendas(sessions, agenda);
-    const anyTimed = sessions.some(s => halfOf(s.time));
     // 只顯示本次活動實際有場次的時段
-    const shown = HALVES.filter(h => byHalf[h.key] && (!anyTimed || sessions.some(s => halfOf(s.time) === h.key)));
-    if (!shown.length) { $('agenda').classList.add('hidden'); return; }
-    $('agenda').classList.remove('hidden');
+    const shown = HALVES.filter(h => byHalf[h.key] && sessions.some(s => sessionHalf(s.time) === h.key));
     $('agenda-halves').innerHTML = shown.map(h => {
       // 該時段所有場次時間一致時，標題一併顯示時間
-      const times = Array.from(new Set(sessions.filter(s => halfOf(s.time) === h.key).map(s => s.time)));
+      const times = Array.from(new Set(sessions.filter(s => sessionHalf(s.time) === h.key).map(s => s.time)));
       return '<div class="half-agenda"><h3><span class="half ' + h.key + '">' + h.label + '</span>' +
         (times.length === 1 ? '<span class="range">' + esc(times[0]) + '</span>' : '') + '</h3>' +
-        '<ol class="agenda">' + byHalf[h.key].map(a =>
-          '<li class="' + (a.time ? '' : 'notime') + '">' + (a.time ? '<span class="t">' + esc(a.time) + '</span>' : '') +
-          '<div>' + esc(a.topic) + (a.speaker ? '<div class="s">' + esc(a.speaker) + '</div>' : '') + '</div></li>').join('') +
-        '</ol></div>';
+        '<ol class="agenda">' + agendaItems(byHalf[h.key]) + '</ol></div>';
     }).join('');
+    return shown.length > 0;
   }
+
+  function renderTabs(sessions, agenda) {
+    const withAgenda = sessions.filter(s => (agenda[s.code] || []).length);
+    if (!withAgenda.length) return false;
+    $('agenda-tabs').innerHTML = withAgenda.map((s, i) =>
+      '<button type="button" role="tab" aria-selected="' + (i === 0) + '" data-code="' + esc(s.code) + '">' +
+      esc(s.name) + '　' + esc(s.dateText) + '</button>').join('');
+    const show = code => {
+      document.querySelectorAll('#agenda-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.code === code)));
+      $('agenda-list').innerHTML = agendaItems(agenda[code] || []);
+    };
+    $('agenda-tabs').onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.code); };
+    show(withAgenda[0].code);
+    return true;
+  }
+
+  const agendaItems = rows => rows.map(a =>
+    '<li class="' + (a.time ? '' : 'notime') + '">' + (a.time ? '<span class="t">' + esc(a.time) + '</span>' : '') +
+    '<div>' + esc(a.topic) + (a.speaker ? '<div class="s">' + esc(a.speaker) + '</div>' : '') + '</div></li>').join('');
 
   function renderSpeakers(list) {
     if (!list.length) return;
@@ -193,7 +225,7 @@
     const prev = { session: val('session'), orgType: val('orgType'), meal: val('meal') };
     $('session-choices').innerHTML = d.sessions.map(s => {
       const disabled = s.state === 'full' || s.state === 'closed';
-      const extra = s.state === 'open' ? '剩餘 ' + s.remaining + ' 席' : STATE_LABEL[s.state];
+      const extra = '正取 ' + s.capacity + ' 席，' + (s.state === 'open' ? '剩餘 ' + s.remaining + ' 席' : STATE_LABEL[s.state]);
       return '<label class="choice"><input type="radio" name="session" value="' + esc(s.code) + '"' + (disabled ? ' disabled' : '') + '>' +
         '<span><strong>' + esc(s.name) + '</strong>　' + esc(s.dateText) + (s.time ? ' ' + esc(s.time) : '') +
         '<span class="sub">' + esc(s.venue) + (s.address ? '（' + esc(s.address) + '）' : '') + '</span>' +

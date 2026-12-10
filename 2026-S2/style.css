@@ -105,7 +105,9 @@ p { margin: 0 0 1em; }
 .half.am { background: color-mix(in srgb, var(--loess) 30%, var(--surface)); border-color: var(--loess); color: var(--ink); }
 .half.pm { background: var(--action); color: var(--action-ink); }
 .core .where { color: var(--muted); font-size: .9rem; line-height: 1.5; margin-top: 6px; }
-.core .seats { margin-top: auto; padding-top: 8px; font-size: .92rem; }
+.core .seats { margin-top: auto; padding-top: 8px; font-size: .92rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.core .seats .cap { color: var(--muted); }
+.core .seats .cap b { color: var(--ink); }
 .core .seats b { font-size: 1.35rem; font-family: var(--serif); }
 .core .state { display: inline-block; font-size: .82rem; padding: 2px 8px; border-radius: 99px; background: var(--paper); color: var(--muted); }
 .core[data-state="open"] .state { background: var(--ok-bg); color: var(--ok); }

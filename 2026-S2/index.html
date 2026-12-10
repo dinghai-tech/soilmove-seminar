@@ -60,7 +60,10 @@
   <section class="block" id="agenda">
     <div class="wrap">
       <h2>議程</h2>
-      <div class="agenda-halves" id="agenda-halves"></div>
+      <!-- 全部場次為半天：顯示 agenda-halves；有全天場次：顯示各場次分頁（由 index.js 切換） -->
+      <div class="tabs hidden" role="tablist" id="agenda-tabs"></div>
+      <ol class="agenda hidden" id="agenda-list"></ol>
+      <div class="agenda-halves hidden" id="agenda-halves"></div>
     </div>
   </section>
 
