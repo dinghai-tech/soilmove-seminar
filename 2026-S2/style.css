@@ -271,6 +271,7 @@ footer.foot p { margin: 0; color: color-mix(in srgb, var(--paper) 78%, transpare
 .ck-list li { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .ck-list .n { font-weight: 700; }
 .ck-list .s { color: var(--muted); font-size: .9rem; }
+.ck-list .ck-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .ck-list .done { color: var(--ok); font-weight: 700; font-size: .92rem; white-space: nowrap; }
 .btn.small { padding: 8px 16px; min-height: 40px; font-size: .95rem; }
 

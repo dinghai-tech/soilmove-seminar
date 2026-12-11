@@ -506,14 +506,31 @@
     $('find-hint').textContent = r.total ? '找到 ' + r.total + ' 筆' + (r.total > 50 ? '，只顯示前 50 筆，請輸入更多字縮小範圍。' : '。') : '查無符合的報名者。現場報名者請另行登記。';
     $('list').innerHTML = r.items.map(p => {
       const tag = p.status === '正取' ? '' : '（' + esc(p.status) + '）';
+      // 已報到（含「出席＝是但報到時間未記錄」）：顯示時間＋「取消報到」，供工作人員更正誤報到
       const right = p.checkedInAt
-        ? '<span class="done">✓ ' + esc(p.checkedInAt) + ' 已報到</span>'
+        ? '<span class="ck-right"><span class="done">✓ ' + esc(p.checkedInAt) + ' 已報到</span>' +
+          (kiosk ? '' : '<button type="button" class="linkbtn" data-list-undo="' + esc(p.serial) + '" data-name="' + esc(p.name) + '">取消報到</button>') + '</span>'
         : '<button type="button" class="btn small" data-checkin="' + esc(p.serial) + '">報到</button>';
       return '<li><div><div class="n">' + esc(p.name) + tag + (/素/.test(p.meal) ? '<span class="meal-veg">素食</span>' : '') + '</div>' +
         '<div class="s">' + esc([p.unit, p.title, p.serial].filter(Boolean).join('・')) + '</div></div>' + right + '</li>';
     }).join('');
   }
   $('list').addEventListener('click', async e => {
+    const u = e.target.closest('[data-list-undo]');
+    if (u) {
+      if (kiosk) return; // 自助模式不提供取消
+      const who = u.dataset.name + '（' + u.dataset.listUndo + '）';
+      if (!window.confirm('確定要取消「' + who + '」的報到嗎？\n報到時間與出席紀錄將被清除。')) return;
+      u.disabled = true;
+      const r = await safe(() => api({ action: 'checkinUndo', serial: u.dataset.listUndo }));
+      if (r.ok) {
+        showCount(r.stats);
+        selfDone.delete(u.dataset.listUndo); saveSelfDone();
+        $('result').innerHTML = '<div class="ck-result warn"><h2>已取消報到</h2><p style="margin:0">' + esc(r.person.name) + '（' + esc(r.person.serial) + '）的報到紀錄已清除。</p></div>';
+        runFind(true);
+      } else { u.disabled = false; showResult(r); }
+      return;
+    }
     const b = e.target.closest('[data-checkin]');
     if (!b) return;
     b.disabled = true;
