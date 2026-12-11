@@ -71,6 +71,8 @@
       $('cores').innerHTML = '<p class="msg err">' + esc(e.message || '場次資訊載入失敗') + '，請重新整理頁面。</p>';
       return;
     }
+    lastLoad = Date.now();
+    seatsSig = seatSignature(data.sessions);
     renderSite(data.site);
     renderCores(data.sessions);
     renderAgenda(data.sessions, data.agenda);
@@ -81,6 +83,36 @@
     $('nav-feedback').classList.toggle('hidden', !fb);
     $('foot-feedback').classList.toggle('hidden', !fb);
   }
+
+  /* ---------- V7：名額自動更新（頁面開著時，避免顯示過時的剩餘席次） ---------- */
+  const REFRESH_MS = 90 * 1000;          // 頁面在前景時每 90 秒更新一次
+  const FOCUS_MIN_MS = 20 * 1000;        // 切回分頁時，距上次更新超過 20 秒才更新
+  const IDLE_STOP_MS = 30 * 60 * 1000;   // 30 分鐘沒有操作就停止定時更新（切回分頁仍會更新），節省 Apps Script 用量
+  let lastLoad = 0, lastActive = Date.now(), seatsSig = '', refreshing = false;
+  const seatSignature = list => JSON.stringify(list.map(s => [s.code, s.state, s.capacity, s.remaining, s.waitRemaining]));
+  ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev => window.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
+
+  async function refreshSeats() {
+    if (refreshing || !data || !data.ok || document.visibilityState !== 'visible') return;
+    if ($('submit-btn').textContent !== '送出報名') return; // 送出中不更新
+    refreshing = true;
+    try {
+      const d = await App.get({ action: 'config' });
+      if (!d || !d.ok) return;
+      lastLoad = Date.now();
+      const sig = seatSignature(d.sessions);
+      if (sig === seatsSig) return; // 名額沒變就不重畫
+      seatsSig = sig;
+      data.sessions = d.sessions;
+      renderCores(d.sessions);
+      renderSessionChoices(d.sessions);
+    } catch (e) { /* 更新失敗不影響頁面，下次再試 */ }
+    finally { refreshing = false; }
+  }
+  setInterval(() => { if (Date.now() - lastActive < IDLE_STOP_MS) refreshSeats(); }, REFRESH_MS);
+  const onBack = () => { if (document.visibilityState === 'visible' && Date.now() - lastLoad > FOCUS_MIN_MS) { lastActive = Date.now(); refreshSeats(); } };
+  document.addEventListener('visibilitychange', onBack);
+  window.addEventListener('focus', onBack);
 
   function renderSite(s) {
     const m = (s.title || '').match(/^(\d+年度)(.+)$/);
@@ -220,10 +252,10 @@
     $('speakers').innerHTML = list.map(p => '<div><h3>' + esc(p.name) + '</h3><p class="muted">' + esc(p.title) + '</p><p>' + esc(p.bio) + '</p></div>').join('');
   }
 
-  function renderForm(d) {
-    // 重新整理名額時保留使用者已選的項目
-    const prev = { session: val('session'), orgType: val('orgType'), meal: val('meal') };
-    $('session-choices').innerHTML = d.sessions.map(s => {
+  /** 報名表的場次選項（名額更新時單獨重畫，保留已選的場次） */
+  function renderSessionChoices(sessions) {
+    const prev = val('session');
+    $('session-choices').innerHTML = sessions.map(s => {
       const disabled = s.state === 'full' || s.state === 'closed';
       const extra = '正取 ' + s.capacity + ' 席，' + (s.state === 'open' ? '剩餘 ' + s.remaining + ' 席' : STATE_LABEL[s.state]);
       return '<label class="choice"><input type="radio" name="session" value="' + esc(s.code) + '"' + (disabled ? ' disabled' : '') + '>' +
@@ -231,6 +263,24 @@
         '<span class="sub">' + esc(s.venue) + (s.address ? '（' + esc(s.address) + '）' : '') + '</span>' +
         '<span class="sub">' + esc(extra) + (s.deadlineText && !disabled ? '，報名截止 ' + esc(s.deadlineText) : '') + '</span></span></label>';
     }).join('');
+    if (prev) {
+      const el = document.querySelector('[name="session"][value="' + CSS.escape(prev) + '"]');
+      if (el && !el.disabled) el.checked = true;
+    }
+    const allShut = sessions.every(s => s.state === 'full' || s.state === 'closed');
+    if (allShut) {
+      App.msg($('form-msg'), '目前所有場次皆已截止或額滿。', 'warn');
+      $('submit-btn').disabled = true;
+    } else if ($('submit-btn').disabled && $('submit-btn').textContent === '送出報名') {
+      $('submit-btn').disabled = false;
+      $('form-msg').classList.add('hidden');
+    }
+  }
+
+  function renderForm(d) {
+    // 重新整理名額時保留使用者已選的項目
+    const prev = { orgType: val('orgType'), meal: val('meal') };
+    renderSessionChoices(d.sessions);
     const radios = (id, name, items) => {
       $(id).innerHTML = items.map(v => '<label class="choice"><input type="radio" name="' + name + '" value="' + esc(v) + '"><span>' + esc(v) + '</span></label>').join('');
     };
@@ -241,10 +291,6 @@
       const el = document.querySelector('[name="' + name + '"][value="' + CSS.escape(prev[name]) + '"]');
       if (el && !el.disabled) el.checked = true;
     });
-    if (d.sessions.every(s => s.state === 'full' || s.state === 'closed')) {
-      App.msg($('form-msg'), '目前所有場次皆已截止或額滿。', 'warn');
-      $('submit-btn').disabled = true;
-    }
   }
 
   function renderFaq(list) {
