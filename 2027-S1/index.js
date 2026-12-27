@@ -312,6 +312,50 @@
 
   const val = name => { const el = document.querySelector('[name="' + name + '"]:checked'); return el ? el.value : ''; };
 
+  /* ---------- Email 網域錯字：提示後由報名者選擇更正，或確認原本的 Email 正確 ---------- */
+  const MAIL_DOMAINS = ['gmail.com', 'yahoo.com.tw', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com'];
+  // 與上面的網域很像、但確實存在的網域，不提示
+  const MAIL_REAL = ['ymail.com', 'mail.com', 'email.com', 'hotmail.com.tw', 'outlook.com.tw', 'gmx.com', 'yahoo.com.hk', 'yahoo.com.cn'];
+  const MAIL_FIX = { 'gmail.com.tw': 'gmail.com', 'gmail.tw': 'gmail.com', 'gmail': 'gmail.com', 'yahoo.tw': 'yahoo.com.tw' };
+  let emailOk = ''; // 報名者已確認正確的 Email
+
+  /** 兩個字串是否只差一個字（多、少、不同，或相鄰兩字對調） */
+  function oneOff(a, b) {
+    if (a === b || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  }
+
+  /** 看起來打錯時回傳建議的 Email，否則回傳空字串 */
+  function emailSuggest(email) {
+    const at = email.lastIndexOf('@');
+    if (at < 1) return '';
+    const d = email.slice(at + 1).toLowerCase();
+    if (MAIL_DOMAINS.includes(d) || MAIL_REAL.includes(d)) return '';
+    let to = MAIL_FIX[d];
+    if (to === undefined) to = MAIL_DOMAINS.find(x => oneOff(d, x));
+    if (!to) {
+      const t = d.replace(/\.(gvo|gov|goc|ogv)\.(tw|te|rw|tww|w)$/, '.gov.tw').replace(/\.(com|cmo|ocm)\.(tw|te|rw|tww)$/, '.com.tw').replace(/\.(con|cmo|ocm|comm|vom)$/, '.com');
+      if (t !== d) to = t;
+    }
+    return to ? email.slice(0, at + 1) + to : '';
+  }
+
+  /** 顯示或隱藏提示；需要報名者選擇時回傳 true */
+  function checkEmail() {
+    const email = $('email').value.trim(), to = email === emailOk ? '' : emailSuggest(email), n = $('email-note');
+    n.classList.toggle('hidden', !to);
+    n.innerHTML = to ? '您輸入的是 <b>' + esc(email) + '</b>，是否應為 <b>' + esc(to) + '</b>？<br>' +
+      '<button type="button" class="linkbtn" id="email-fix">改為 ' + esc(to) + '</button><br><button type="button" class="linkbtn" id="email-keep">原本的 Email 正確</button>' : '';
+    if (!to) return false;
+    $('email-fix').onclick = () => { $('email').value = to; checkEmail(); $('email').focus(); };
+    $('email-keep').onclick = () => { emailOk = email; checkEmail(); $('email').focus(); };
+    return true;
+  }
+  $('email').addEventListener('change', checkEmail);
+
   $('reg-form').addEventListener('submit', async e => {
     e.preventDefault();
     const box = $('form-msg');
@@ -344,6 +388,7 @@
         return;
       }
     }
+    if (checkEmail()) { App.msg(box, 'Email 可能打錯了，請在 Email 欄位下方選擇更正，或確認原本的 Email 正確。', 'warn'); $('email-fix').focus(); return; }
     if (!p.consent) return App.msg(box, '請先閱讀並勾選同意個人資料蒐集告知事項。');
 
     const btn = $('submit-btn');
@@ -385,7 +430,7 @@
     $('again').onclick = () => {
       // 同單位的同事接著報名：保留機關類別與單位名稱
       const keep = { org: val('orgType'), unit: $('unit').value, individual: $('individual').checked, saved: savedUnit };
-      $('reg-form').reset();
+      $('reg-form').reset(); checkEmail();
       $('individual').checked = keep.individual;
       savedUnit = keep.saved;
       setIndividual(keep.individual);
