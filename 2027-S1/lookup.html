@@ -89,10 +89,12 @@
           '<dt>狀態</dt><dd>' + esc(it.status) + '</dd>' +
           (it.cancelledAt ? '<dt>取消時間</dt><dd>' + esc(it.cancelledAt) + '</dd>' : '') +
           (it.checkedInAt ? '<dt>報到時間</dt><dd>' + esc(it.checkedInAt) + '</dd>' : '') + '</dl>';
-        const ok = it.status === '正取', cancelled = it.status === '取消';
-        const label = cancelled ? '報名序號（已取消）' : (ok ? '報名序號' : '候補序號');
+        const ok = it.status === '正取', cancelled = it.status === '取消', pending = it.status === '待確認', rejected = it.status === '未核可';
+        const label = cancelled ? '報名序號（已取消）' : (ok ? '報名序號' : pending ? '申請序號（待確認）' : rejected ? '申請序號（未核可）' : '候補序號');
         const hint = cancelled ? '此筆報名已取消。如非您本人申請，請聯繫主辦單位；若仍想參加，可在報名截止前重新報名。'
+          : rejected ? '主辦單位確認後，未能受理這筆報名。如果您確為本場次的參加對象，請聯繫主辦單位。'
           : (it.checkedInAt ? '您已完成報到。'
+          : pending ? '已收到您的報名申請並保留名額，尚未完成報名。主辦單位確認參加資格後，會寄信通知結果。收到報名成功通知前，請先不要前往會場。'
           : (ok ? '活動當天請於報到處出示這個 QR Code 完成報到；也可以提供報名序號。' : '遞補成功後會寄信通知您，並附上報到 QR Code。'));
         const qr = ok && it.qr ? '<div class="qr">' + App.qrSvg(it.qr) + '</div>' : '';
         const cancel = it.canCancel
@@ -100,7 +102,7 @@
             '<button type="button" class="btn ghost danger" data-act="ask">取消這筆報名</button>' +
             '<div class="confirm hidden" role="group" aria-label="確認取消報名">' +
             '<p>確定要取消 <b>' + esc(it.sessionName) + '</b>（' + esc(it.dateText) + '）的報名嗎？' +
-            (ok ? '取消後名額會釋出給候補者，' : '取消後將失去候補順位，') + '此操作無法復原。</p>' +
+            (ok || pending ? '取消後名額會釋出給候補者，' : '取消後將失去候補順位，') + '此操作無法復原。</p>' +
             '<button type="button" class="btn danger" data-act="yes">確定取消</button> ' +
             '<button type="button" class="btn ghost" data-act="no">不要取消</button>' +
             '<div class="msg hidden" role="alert"></div></div></div>'

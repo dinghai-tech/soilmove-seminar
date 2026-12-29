@@ -102,7 +102,7 @@
   const FOCUS_MIN_MS = 20 * 1000;        // 切回分頁時，距上次更新超過 20 秒才更新
   const IDLE_STOP_MS = 30 * 60 * 1000;   // 30 分鐘沒有操作就停止定時更新（切回分頁仍會更新），節省 Apps Script 用量
   let lastLoad = 0, lastActive = Date.now(), seatsSig = '', refreshing = false;
-  const seatSignature = list => JSON.stringify(list.map(s => [s.code, s.state, s.notYet, s.capacity, s.remaining, s.waitRemaining]));
+  const seatSignature = list => JSON.stringify(list.map(s => [s.code, s.state, s.notYet, s.capacity, s.remaining, s.waitRemaining, s.approval]));
   ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev => window.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
 
   async function refreshSeats() {
@@ -274,7 +274,8 @@
       return '<label class="choice"><input type="radio" name="session" value="' + esc(s.code) + '"' + (disabled ? ' disabled' : '') + '>' +
         '<span><strong>' + esc(s.name) + '</strong>　' + esc(s.dateText) + (s.time ? ' ' + esc(s.time) : '') +
         '<span class="sub">' + esc(s.venue) + (s.address ? '（' + esc(s.address) + '）' : '') + '</span>' +
-        '<span class="sub">' + esc(extra) + (s.deadlineText && (!disabled || s.notYet) ? '，報名截止 ' + esc(s.deadlineText) : '') + '</span></span></label>';
+        '<span class="sub">' + esc(extra) + (s.deadlineText && (!disabled || s.notYet) ? '，報名截止 ' + esc(s.deadlineText) : '') + '</span>' +
+        (s.approval ? '<span class="sub">本場次限指定的機關人員參加，報名後需由主辦單位確認參加資格，確認後會寄信通知</span>' : '') + '</span></label>';
     }).join('');
     if (prev) {
       const el = document.querySelector('[name="session"][value="' + CSS.escape(prev) + '"]');
@@ -412,7 +413,7 @@
   });
 
   function showResult(r, email) {
-    const ok = r.status === '正取';
+    const ok = r.status === '正取', pending = r.status === '待確認';
     const info = '<dl><dt>場次</dt><dd>' + esc(r.sessionName) + '</dd><dt>日期</dt><dd>' + esc(r.dateText) + '</dd><dt>地點</dt><dd>' + esc(r.venue) + '</dd></dl>';
     $('result').innerHTML = ok
       ? '<div class="msg ok">報名成功！確認信已寄至 ' + esc(email) + '（如未收到，請檢查垃圾郵件匣）。</div>' +
@@ -421,7 +422,11 @@
         '<div><span class="muted">報名序號</span>' +
         '<div class="serial">' + esc(r.serial) + '</div>' + info + '</div></div>' +
         '<p class="hint">活動當天請於報到處出示這個 QR Code（確認信中也有）完成報到。忘記帶時，可到「查詢報名資料」頁面重新顯示，或提供報名序號。</p>'
-      : '<div class="msg warn">正取名額已滿，您已登記為候補。有名額釋出時，系統會依序自動遞補並寄信通知您。</div>' +
+      : pending
+      ? '<div class="msg warn">已收到您的報名申請，並保留名額，但尚未完成報名。主辦單位確認參加資格後，會寄信到 ' + esc(email) + ' 通知結果。</div>' +
+        '<div class="ticket waiting"><div><span class="muted">申請序號（待確認）</span><div class="serial">' + esc(r.serial) + '</div>' + info + '</div></div>' +
+        '<p class="hint">收到報名成功通知前，請先不要前往會場。目前狀態可到「<a href="lookup.html">查詢報名資料</a>」頁面查看。</p>'
+      : '<div class="msg warn">正取名額已滿，您已登記為候補。' + (r.approval ? '有名額釋出時會依序遞補，並由主辦單位確認參加資格後寄信通知您。' : '有名額釋出時，系統會依序自動遞補並寄信通知您。') + '</div>' +
         '<div class="ticket waiting"><div><span class="muted">候補序號</span><div class="serial">' + esc(r.serial) + '</div>' + info + '</div></div>';
     $('result').insertAdjacentHTML('beforeend', '<p><button type="button" class="btn ghost" id="again">再報名一位</button></p>');
     $('reg-form').classList.add('hidden');

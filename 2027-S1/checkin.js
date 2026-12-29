@@ -83,7 +83,7 @@
       // 名單下載後可能已遞補為正取：先連線確認，連不上才以裝置上的名單為準
       const r = online ? await safe(() => api(Object.assign({ action: 'checkin' }, p), 6000)) : { lost: true };
       if (r.ok && (r.result === 'ok' || r.result === 'already')) markLocal(r.person);
-      return r.lost ? done(person.status === '取消' ? 'cancelled' : 'waitlist') : r;
+      return r.lost ? done({ '取消': 'cancelled', '待確認': 'pending', '未核可': 'rejected' }[person.status] || 'waitlist') : r;
     }
     const at = Date.now();
     if (!Offline.enqueue({ session, serial: person.serial, at, force: p.force === true })) {
@@ -359,6 +359,8 @@
     already: ['warn', '已經報到過'],
     wrong_session: ['warn', '場次不符'],
     waitlist: ['warn', '此人目前為候補'],
+    pending: ['warn', '報名資格尚未確認'],
+    rejected: ['err', '報名未獲核可'],
     cancelled: ['err', '此筆報名已取消']
   };
   function showResult(r, via, opts) {
@@ -379,9 +381,11 @@
     if (r.result === 'already') note = '報到時間 ' + esc(p.checkedInDate) + ' ' + esc(p.checkedInAt) + '，請確認是否為本人。';
     if (r.result === 'wrong_session') note = '此人報名的是「' + esc(p.sessionName) + '」，不是目前選擇的場次。';
     if (r.result === 'waitlist') note = '尚未遞補為正取。若現場有空位並經主辦單位同意，可按「仍要報到」。';
+    if (r.result === 'pending') note = '此人的報名還沒有核可。請先聯絡主辦單位確認資格，經同意入場時，可按「仍要報到」。';
+    if (r.result === 'rejected') note = '主辦單位未核可這筆報名。若現場經主辦單位同意入場，可按「仍要報到」。';
     if (r.result === 'cancelled') note = '此人已取消報名。若現場經主辦單位同意入場，可按「仍要報到」。';
     const veg = /素/.test(p.meal) ? '<span class="meal-veg">素食</span>' : '';
-    const canForce = r.result === 'wrong_session' || r.result === 'waitlist' || r.result === 'cancelled';
+    const canForce = ['wrong_session', 'waitlist', 'pending', 'rejected', 'cancelled'].includes(r.result);
     const canUndo = r.result === 'ok' || r.result === 'forced' || r.result === 'already';
     $('result').innerHTML = '<div class="ck-result ' + t[0] + '"><h2>' + t[1] + '</h2>' +
       '<div class="who">' + esc(p.name) + veg + '</div>' +
